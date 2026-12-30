@@ -26,8 +26,9 @@ type StmtUpdate struct {
 	from      Table
 	modifiers []string
 
-	assignments iter.Seq[Assignment]
-	additions   Additions
+	assignments   iter.Seq[Assignment]
+	fromAdditions Additions
+	additions     Additions
 }
 
 func (s *StmtUpdate) IsNil() bool {
@@ -50,18 +51,27 @@ func (s StmtUpdate) From(table Table, additions ...Addition) *StmtUpdate {
 	s.from = table
 
 	if len(additions) > 0 {
-		s.additions = append(s.additions, additions...)
+		// 单独记录来源，同时保留 From 和 Where 交替调用时的追加顺序。
+		s.fromAdditions = slices.Concat(s.fromAdditions, additions)
+		s.additions = slices.Concat(s.additions, additions)
 	}
 	return &s
 }
 
 func (s StmtUpdate) Where(c sqlfrag.Fragment, additions ...Addition) *StmtUpdate {
 	if c != nil {
-		s.additions = []Addition{Where(c)}
+		// 非空条件替换上一次 Where 及其附加项，只保留 From 带来的非 WHERE 子句。
+		s.additions = make(Additions, 0, len(s.fromAdditions)+1+len(additions))
+		for _, a := range s.fromAdditions {
+			if !sqlfrag.IsNil(a) && a.AdditionType() != AdditionWhere {
+				s.additions = append(s.additions, a)
+			}
+		}
+		s.additions = append(s.additions, Where(c))
+	} else {
+		s.additions = slices.Clip(s.additions)
 	}
-	if len(additions) > 0 {
-		s.additions = append(s.additions, additions...)
-	}
+	s.additions = append(s.additions, additions...)
 	return &s
 }
 
